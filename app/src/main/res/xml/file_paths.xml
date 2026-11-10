@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Android 8/9 only: public Pictures/Endoscope and Movies/Endoscope folders. -->
+    <external-path name="media" path="." />
+</paths>
