@@ -89,6 +89,20 @@ fun ViewerScreen(vm: ViewerViewModel) {
     val live = state.phase == Phase.Streaming
     LaunchedEffect(live) { view.keepScreenOn = live }
 
+    // Required by Android before it will grant USB access to a video-class device.
+    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        vm.onCameraPermissionResult(ok)
+    }
+    LaunchedEffect(state.phase) {
+        if (state.phase == Phase.NeedsCameraPermission) cameraPermission.launch(Manifest.permission.CAMERA)
+    }
+    val openAppSettings = {
+        context.startActivity(
+            Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                .setData("package:${context.packageName}".toUri()),
+        )
+    }
+
     // Android 8/9 only: storage permission for saving to the gallery.
     var pendingAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     val storagePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
@@ -125,7 +139,13 @@ fun ViewerScreen(vm: ViewerViewModel) {
 
         when (state.phase) {
             Phase.Streaming, Phase.Paused -> Unit
-            else -> StatusPanel(state, onRetry = vm::retry, modifier = Modifier.align(Alignment.Center))
+            else -> StatusPanel(
+                state,
+                onRetry = vm::retry,
+                onRequestCamera = { cameraPermission.launch(Manifest.permission.CAMERA) },
+                onOpenSettings = openAppSettings,
+                modifier = Modifier.align(Alignment.Center),
+            )
         }
 
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
@@ -282,7 +302,13 @@ private fun TopBar(
 }
 
 @Composable
-private fun StatusPanel(state: UiState, onRetry: () -> Unit, modifier: Modifier = Modifier) {
+private fun StatusPanel(
+    state: UiState,
+    onRetry: () -> Unit,
+    onRequestCamera: () -> Unit,
+    onOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     Column(
         modifier
             .padding(32.dp)
@@ -298,6 +324,20 @@ private fun StatusPanel(state: UiState, onRetry: () -> Unit, modifier: Modifier 
             Phase.AwaitingPermission -> {
                 CircularProgressIndicator(color = Color.White)
                 Text("Allow access to the camera in the dialog", color = Color.White, textAlign = TextAlign.Center)
+            }
+            Phase.NeedsCameraPermission, Phase.CameraPermissionDenied -> {
+                Icon(Icons.Filled.Videocam, null, tint = Color.White, modifier = Modifier.size(56.dp))
+                Text("Camera permission needed", color = Color.White, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Android only lets apps open USB cameras if they have the Camera permission. " +
+                        "The phone's own cameras are never used.",
+                    color = Color.White.copy(alpha = 0.7f),
+                    textAlign = TextAlign.Center,
+                )
+                Button(onClick = onRequestCamera) { Text("Allow") }
+                if (state.phase == Phase.CameraPermissionDenied) {
+                    TextButton(onClick = onOpenSettings) { Text("Open app settings") }
+                }
             }
             Phase.PermissionDenied -> {
                 Icon(Icons.Filled.Usb, null, tint = Color.White, modifier = Modifier.size(56.dp))

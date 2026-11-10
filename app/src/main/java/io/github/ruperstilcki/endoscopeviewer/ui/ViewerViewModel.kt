@@ -1,6 +1,8 @@
 package io.github.ruperstilcki.endoscopeviewer.ui
 
+import android.Manifest
 import android.app.Application
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.hardware.usb.UsbDevice
@@ -9,6 +11,7 @@ import android.net.Uri
 import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.ruperstilcki.endoscopeviewer.camera.MediaStoreSaver
@@ -33,7 +36,17 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class Phase { NoDevice, AwaitingPermission, PermissionDenied, Connecting, Streaming, Paused, Error }
+enum class Phase {
+    NoDevice,
+    NeedsCameraPermission,
+    CameraPermissionDenied,
+    AwaitingPermission,
+    PermissionDenied,
+    Connecting,
+    Streaming,
+    Paused,
+    Error,
+}
 
 data class UiState(
     val phase: Phase = Phase.NoDevice,
@@ -119,12 +132,24 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
                 message = null,
             )
         }
-        if (usb.hasPermission(dev)) {
+        if (!hasCameraPermission()) {
+            // Android refuses USB access to video-class devices unless the app holds CAMERA.
+            _state.update { it.copy(phase = Phase.NeedsCameraPermission) }
+        } else if (usb.hasPermission(dev)) {
             openDevice(dev)
         } else {
             _state.update { it.copy(phase = Phase.AwaitingPermission) }
             usb.requestPermission(dev)
         }
+    }
+
+    private fun hasCameraPermission() =
+        ContextCompat.checkSelfPermission(getApplication(), Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
+
+    fun onCameraPermissionResult(granted: Boolean) {
+        val dev = device ?: return
+        if (granted) connect(dev) else _state.update { it.copy(phase = Phase.CameraPermissionDenied) }
     }
 
     private fun openDevice(dev: UsbDevice) {
@@ -199,6 +224,11 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun onForeground(isForeground: Boolean) {
         foreground = isForeground
+        // User may have granted Camera in system settings while we were in the background.
+        if (isForeground && _state.value.phase == Phase.CameraPermissionDenied && hasCameraPermission()) {
+            device?.let(::connect)
+            return
+        }
         viewModelScope.launch(cam) {
             val cam = camera ?: return@launch
             val s = _state.value

@@ -6,6 +6,12 @@
          phones which support OTG without advertising the feature can still install the app. -->
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
 
+    <!-- Android 9+ only grants USB access to UVC (video) devices if the app holds CAMERA.
+         The phone's built-in cameras are never used. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+
     <!-- Only needed on Android 8/9 to save photos and videos to the gallery. -->
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"

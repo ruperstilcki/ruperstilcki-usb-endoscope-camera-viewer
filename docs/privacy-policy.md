@@ -16,6 +16,7 @@ The app **does not collect, store on any server, share, or sell any personal dat
 
 ## Permissions
 - **USB access** — requested by Android when you connect the camera; used only to read the video stream.
+- **Camera** — Android requires this permission before an app may open any USB video camera. The app never uses the phone's built-in cameras.
 - **Storage (Android 8 and 9 only)** — used only to save the photos and videos you take to your gallery.
 
 ## Children
