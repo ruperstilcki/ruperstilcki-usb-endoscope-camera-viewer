@@ -107,6 +107,60 @@ object MediaStoreSaver {
         }
     }
 
+    /**
+     * Newest photo or video this app saved that still exists (deleted/trashed items are skipped),
+     * so the gallery buttons never point at something the user removed.
+     */
+    fun latest(context: Context, video: Boolean): Uri? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val collection = if (video) {
+                MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            } else {
+                MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            }
+            val dir = if (video) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES
+            return runCatching {
+                context.contentResolver.query(
+                    collection,
+                    arrayOf(MediaStore.MediaColumns._ID),
+                    "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?",
+                    arrayOf("$dir/$ALBUM%"),
+                    "${MediaStore.MediaColumns.DATE_ADDED} DESC, ${MediaStore.MediaColumns._ID} DESC",
+                )?.use { c ->
+                    if (c.moveToFirst()) android.content.ContentUris.withAppendedId(collection, c.getLong(0)) else null
+                }
+            }.getOrNull()
+        } else {
+            val dir = runCatching {
+                @Suppress("DEPRECATION")
+                File(Environment.getExternalStoragePublicDirectory(if (video) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES), ALBUM)
+            }.getOrNull() ?: return null
+            val ext = if (video) ".mp4" else ".jpg"
+            val newest = dir.listFiles { f -> f.isFile && f.name.endsWith(ext) }?.maxByOrNull { it.lastModified() }
+            return newest?.let { fileUri(context, it) }
+        }
+    }
+
+    /** Small preview of a saved item, or null if it can't be read. */
+    fun thumbnail(context: Context, uri: Uri, video: Boolean): Bitmap? = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            context.contentResolver.loadThumbnail(uri, android.util.Size(192, 192), null)
+        } else if (video) {
+            val r = android.media.MediaMetadataRetriever()
+            try {
+                r.setDataSource(context, uri)
+                r.getFrameAtTime(0)?.let { android.media.ThumbnailUtils.extractThumbnail(it, 192, 192) }
+            } finally {
+                r.release()
+            }
+        } else {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = 8 }
+                android.graphics.BitmapFactory.decodeStream(input, null, opts)
+            }
+        }
+    }.getOrNull()
+
     @Suppress("DEPRECATION")
     private fun legacyDir(type: String): File =
         File(Environment.getExternalStoragePublicDirectory(type), ALBUM).apply {

@@ -2,13 +2,20 @@ package io.github.ruperstilcki.endoscopeviewer.ui
 
 import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -23,14 +30,20 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
-import androidx.compose.material.icons.filled.Flip
-import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.automirrored.filled.RotateRight
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Flip
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Usb
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -48,19 +61,26 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -68,17 +88,23 @@ import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.ruperstilcki.endoscopeviewer.camera.MediaStoreSaver
+import io.github.ruperstilcki.endoscopeviewer.camera.StreamMode
 import kotlinx.coroutines.delay
 
 private val Scrim = Color(0x99000000)
 private val RecordRed = Color(0xFFE53935)
+private val Accent = Color(0xFFFFD54F)
+private val ControlColumnWidth = 112.dp
+private val ZoomPresets = listOf(1f, 2f, 4f)
 
 @Composable
 fun ViewerScreen(vm: ViewerViewModel) {
     val state by vm.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
     val snackbar = remember { SnackbarHostState() }
     var showAbout by remember { mutableStateOf(false) }
+    var flashKey by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(Unit) {
         vm.events.collect { snackbar.showSnackbar(it) }
@@ -121,6 +147,12 @@ fun ViewerScreen(vm: ViewerViewModel) {
         }
     }
 
+    val onShutter = {
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        if (state.captureMode == CaptureMode.Photo) flashKey++
+        withStorage(vm::shutter)
+    }
+
     Box(
         Modifier
             .fillMaxSize()
@@ -132,10 +164,13 @@ fun ViewerScreen(vm: ViewerViewModel) {
                 frameWidth = mode.width,
                 frameHeight = mode.height,
                 transform = state.transform,
+                zoom = state.zoom,
+                onZoomChange = vm::setZoom,
                 onSurfaceAvailable = vm::onSurfaceAvailable,
                 onSurfaceDestroyed = vm::onSurfaceDestroyed,
             )
         }
+        ShutterFlash(flashKey)
 
         when (state.phase) {
             Phase.Streaming, Phase.Paused -> Unit
@@ -150,76 +185,107 @@ fun ViewerScreen(vm: ViewerViewModel) {
 
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
             val landscape = maxWidth > maxHeight
+            val streaming = state.phase == Phase.Streaming
+            // In landscape the capture controls own the right edge; keep everything else clear of it.
+            val endInset = if (landscape && streaming) ControlColumnWidth else 0.dp
 
-            // In landscape the control column owns the right edge, so About moves into it.
-            val aboutInColumn = landscape && state.phase == Phase.Streaming
             TopBar(
                 state = state,
                 onSelectMode = vm::selectMode,
-                onAbout = if (aboutInColumn) null else ({ showAbout = true }),
-                modifier = Modifier.align(Alignment.TopCenter),
+                onRotate = vm::rotate,
+                onMirrorH = vm::toggleMirrorH,
+                onMirrorV = vm::toggleMirrorV,
+                onAbout = { showAbout = true },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(end = endInset),
             )
 
-            if (state.phase == Phase.Streaming) {
-                val controls = @Composable {
-                    if (aboutInColumn) {
-                        ControlButton(Icons.AutoMirrored.Filled.HelpOutline, "About") { showAbout = true }
-                    }
-                    ControlButton(Icons.AutoMirrored.Filled.RotateRight, "Rotate", onClick = vm::rotate)
-                    ControlButton(
-                        Icons.Filled.Flip, "Mirror horizontally",
-                        active = state.transform.mirrorH, onClick = vm::toggleMirrorH,
+            if (streaming) {
+                val recording = state.recordingSince != null
+                val photoButton = @Composable {
+                    GalleryButton(
+                        media = state.lastPhoto,
+                        isVideo = false,
+                        onClick = { state.lastPhoto?.let { openMedia(context, it.uri, video = false) } },
                     )
-                    ControlButton(
-                        Icons.Filled.Flip, "Mirror vertically",
-                        active = state.transform.mirrorV, onClick = vm::toggleMirrorV,
-                        iconModifier = Modifier.rotate(90f),
-                    )
-                    ShutterButton(onClick = { withStorage(vm::capturePhoto) })
-                    RecordButton(
-                        recording = state.recordingSince != null,
-                        onClick = { withStorage(vm::toggleRecording) },
-                    )
-                    ControlButton(Icons.Filled.PhotoLibrary, "Open last capture", enabled = state.lastCapture != null) {
-                        state.lastCapture?.let { uri ->
-                            val intent = Intent(Intent.ACTION_VIEW)
-                                .setDataAndType(uri, if (state.lastCaptureIsVideo) "video/*" else "image/*")
-                                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            try {
-                                context.startActivity(intent)
-                            } catch (_: ActivityNotFoundException) {
-                            }
-                        }
-                    }
                 }
+                val videoButton = @Composable {
+                    GalleryButton(
+                        media = state.lastVideo,
+                        isVideo = true,
+                        onClick = { state.lastVideo?.let { openMedia(context, it.uri, video = true) } },
+                    )
+                }
+                val shutter = @Composable {
+                    ShutterButton(mode = state.captureMode, recording = recording, onClick = onShutter)
+                }
+
                 if (landscape) {
                     Column(
                         Modifier
                             .align(Alignment.CenterEnd)
+                            .width(ControlColumnWidth)
                             .fillMaxHeight()
-                            .padding(8.dp)
-                            .clip(RoundedCornerShape(32.dp))
                             .background(Scrim)
-                            .padding(vertical = 8.dp, horizontal = 4.dp),
+                            .padding(vertical = 16.dp),
                         verticalArrangement = Arrangement.SpaceEvenly,
                         horizontalAlignment = Alignment.CenterHorizontally,
-                    ) { controls() }
+                    ) {
+                        photoButton()
+                        // Keep the selector's space while recording so the shutter never moves under the finger.
+                        Box(Modifier.alpha(if (recording) 0f else 1f)) {
+                            ModeSelector(state.captureMode, { if (!recording) vm.setCaptureMode(it) }, vertical = true)
+                        }
+                        shutter()
+                        videoButton()
+                    }
+                    ZoomControl(
+                        zoom = state.zoom,
+                        onZoom = vm::setZoom,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(end = endInset, bottom = 16.dp),
+                    )
                 } else {
-                    Row(
+                    Column(
                         Modifier
                             .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .padding(8.dp)
-                            .clip(RoundedCornerShape(32.dp))
-                            .background(Scrim)
-                            .padding(horizontal = 4.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) { controls() }
+                            .fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        ZoomControl(state.zoom, vm::setZoom, Modifier.padding(bottom = 12.dp))
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .background(Scrim)
+                                .padding(top = 10.dp, bottom = 20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Box(Modifier.height(32.dp), contentAlignment = Alignment.Center) {
+                                if (!recording) ModeSelector(state.captureMode, vm::setCaptureMode, vertical = false)
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceEvenly,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                photoButton()
+                                shutter()
+                                videoButton()
+                            }
+                        }
+                    }
                 }
 
                 state.recordingSince?.let { since ->
-                    RecordingTimer(since, Modifier.align(Alignment.TopCenter).padding(top = 64.dp))
+                    RecordingTimer(
+                        since,
+                        Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 72.dp, end = endInset),
+                    )
                 }
                 if (state.stalled) {
                     Text(
@@ -228,6 +294,7 @@ fun ViewerScreen(vm: ViewerViewModel) {
                         textAlign = TextAlign.Center,
                         modifier = Modifier
                             .align(Alignment.Center)
+                            .padding(end = endInset)
                             .padding(32.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .background(Scrim)
@@ -239,8 +306,8 @@ fun ViewerScreen(vm: ViewerViewModel) {
             SnackbarHost(
                 snackbar,
                 Modifier
-                    .align(if (landscape) Alignment.BottomStart else Alignment.BottomCenter)
-                    .padding(bottom = if (landscape) 8.dp else 96.dp),
+                    .align(Alignment.BottomCenter)
+                    .padding(end = endInset, bottom = if (landscape) 72.dp else 220.dp),
             )
         }
     }
@@ -248,24 +315,40 @@ fun ViewerScreen(vm: ViewerViewModel) {
     if (showAbout) AboutDialog(onDismiss = { showAbout = false })
 }
 
+private fun openMedia(context: Context, uri: Uri, video: Boolean) {
+    val intent = Intent(Intent.ACTION_VIEW)
+        .setDataAndType(uri, if (video) "video/*" else "image/*")
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    try {
+        context.startActivity(intent)
+    } catch (_: ActivityNotFoundException) {
+    }
+}
+
 @Composable
 private fun TopBar(
     state: UiState,
-    onSelectMode: (io.github.ruperstilcki.endoscopeviewer.camera.StreamMode) -> Unit,
-    onAbout: (() -> Unit)?,
+    onSelectMode: (StreamMode) -> Unit,
+    onRotate: () -> Unit,
+    onMirrorH: () -> Unit,
+    onMirrorV: () -> Unit,
+    onAbout: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var menuOpen by remember { mutableStateOf(false) }
+    var modeMenu by remember { mutableStateOf(false) }
+    var viewMenu by remember { mutableStateOf(false) }
+    val active = state.phase == Phase.Streaming || state.phase == Phase.Paused
     Row(
         modifier
             .fillMaxWidth()
             .padding(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (state.phase == Phase.Streaming || state.phase == Phase.Paused) {
-            Box {
+        if (active) {
+            // Takes all the room left of the buttons; the chip itself only wraps its text.
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                 Surface(
-                    onClick = { menuOpen = true },
+                    onClick = { modeMenu = true },
                     shape = RoundedCornerShape(20.dp),
                     color = Scrim,
                     contentColor = Color.White,
@@ -278,10 +361,11 @@ private fun TopBar(
                             fontSize = 11.sp,
                             fontFamily = FontFamily.Monospace,
                             color = Color.White.copy(alpha = 0.75f),
+                            maxLines = 1,
                         )
                     }
                 }
-                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                DropdownMenu(expanded = modeMenu, onDismissRequest = { modeMenu = false }) {
                     state.modes.forEach { m ->
                         DropdownMenuItem(
                             text = {
@@ -291,7 +375,7 @@ private fun TopBar(
                                 )
                             },
                             onClick = {
-                                menuOpen = false
+                                modeMenu = false
                                 if (m != state.mode) onSelectMode(m)
                             },
                         )
@@ -299,13 +383,190 @@ private fun TopBar(
                 }
             }
         }
-        Spacer(Modifier.weight(1f))
-        if (onAbout != null) {
-            IconButton(onClick = onAbout) {
-                Icon(Icons.AutoMirrored.Filled.HelpOutline, contentDescription = "About", tint = Color.White)
+        if (!active) Spacer(Modifier.weight(1f))
+        if (active) {
+            Spacer(Modifier.width(8.dp))
+            Box {
+                RoundIconButton(Icons.Filled.Tune, "View options") { viewMenu = true }
+                DropdownMenu(expanded = viewMenu, onDismissRequest = { viewMenu = false }) {
+                    val t = state.transform
+                    // Items keep the menu open so they can be tapped repeatedly.
+                    DropdownMenuItem(
+                        text = { Text("Rotate 90°") },
+                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.RotateRight, null) },
+                        trailingIcon = { Text("${t.rotation}°", color = Color.Gray) },
+                        onClick = onRotate,
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Mirror horizontally") },
+                        leadingIcon = { Icon(Icons.Filled.Flip, null) },
+                        trailingIcon = { if (t.mirrorH) Icon(Icons.Filled.Check, null) },
+                        onClick = onMirrorH,
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Mirror vertically") },
+                        leadingIcon = { Icon(Icons.Filled.Flip, null, Modifier.rotate(90f)) },
+                        trailingIcon = { if (t.mirrorV) Icon(Icons.Filled.Check, null) },
+                        onClick = onMirrorV,
+                    )
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+        }
+        RoundIconButton(Icons.AutoMirrored.Filled.HelpOutline, "About", onClick = onAbout)
+    }
+}
+
+@Composable
+private fun RoundIconButton(icon: ImageVector, description: String, onClick: () -> Unit) {
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(Scrim),
+    ) {
+        Icon(icon, contentDescription = description, tint = Color.White)
+    }
+}
+
+@Composable
+private fun ModeSelector(mode: CaptureMode, onSelect: (CaptureMode) -> Unit, vertical: Boolean) {
+    val items = @Composable {
+        CaptureMode.entries.forEach { m ->
+            val selected = m == mode
+            Text(
+                if (m == CaptureMode.Photo) "PHOTO" else "VIDEO",
+                color = if (selected) Accent else Color.White.copy(alpha = 0.8f),
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                fontSize = 13.sp,
+                letterSpacing = 1.sp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { onSelect(m) }
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            )
+        }
+    }
+    if (vertical) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) { items() }
+    } else {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { items() }
+    }
+}
+
+/** Camera-app style main button: white for photo, red dot for video, red square while recording. */
+@Composable
+private fun ShutterButton(mode: CaptureMode, recording: Boolean, onClick: () -> Unit) {
+    val video = mode == CaptureMode.Video
+    val innerSize by animateDpAsState(if (recording) 28.dp else if (video) 54.dp else 60.dp, label = "inner")
+    val corner by animateDpAsState(if (recording) 6.dp else 30.dp, label = "corner")
+    Box(
+        Modifier
+            .size(76.dp)
+            .border(4.dp, Color.White, CircleShape)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier
+                .size(innerSize)
+                .clip(RoundedCornerShape(corner))
+                .background(if (video) RecordRed else Color.White),
+        )
+    }
+}
+
+@Composable
+private fun GalleryButton(media: SavedMedia?, isVideo: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(12.dp)
+    Box(
+        Modifier
+            .size(52.dp)
+            .clip(shape)
+            .border(2.dp, Color.White.copy(alpha = if (media != null) 0.9f else 0.3f), shape)
+            .background(Color(0x33FFFFFF))
+            .clickable(enabled = media != null, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        val thumb = media?.thumbnail
+        if (thumb != null) {
+            Image(
+                thumb.asImageBitmap(),
+                contentDescription = if (isVideo) "Open last video" else "Open last photo",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            if (isVideo) {
+                Icon(
+                    Icons.Filled.PlayArrow, null, tint = Color.White,
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .background(Scrim),
+                )
+            }
+        } else {
+            Icon(
+                if (isVideo) Icons.Filled.VideoLibrary else Icons.Filled.Image,
+                contentDescription = if (isVideo) "No videos yet" else "No photos yet",
+                tint = Color.White.copy(alpha = if (media != null) 1f else 0.35f),
+            )
+        }
+    }
+}
+
+/** Preset zoom chips like a phone camera; the active chip shows the exact current zoom. */
+@Composable
+private fun ZoomControl(zoom: Float, onZoom: (Float) -> Unit, modifier: Modifier = Modifier) {
+    val active = ZoomPresets.last { zoom >= it - 0.05f }
+    Row(
+        modifier
+            .clip(RoundedCornerShape(24.dp))
+            .background(Scrim)
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ZoomPresets.forEach { preset ->
+            val selected = preset == active
+            val label = if (selected && kotlin.math.abs(zoom - preset) > 0.05f) {
+                "%.1f×".format(zoom)
+            } else {
+                "${preset.toInt()}×"
+            }
+            Box(
+                Modifier
+                    .size(if (selected) 44.dp else 36.dp)
+                    .clip(CircleShape)
+                    .background(if (selected) Color(0x55FFFFFF) else Color.Transparent)
+                    .clickable { onZoom(preset) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    label,
+                    color = if (selected) Accent else Color.White,
+                    fontSize = if (selected) 13.sp else 12.sp,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                )
             }
         }
     }
+}
+
+/** Brief dark flash over the preview when a photo is taken. */
+@Composable
+private fun ShutterFlash(key: Int) {
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(key) {
+        if (key > 0) {
+            visible = true
+            delay(90)
+            visible = false
+        }
+    }
+    val alpha by animateFloatAsState(if (visible) 0.7f else 0f, tween(if (visible) 40 else 200), label = "flash")
+    if (alpha > 0f) Box(Modifier.fillMaxSize().alpha(alpha).background(Color.Black))
 }
 
 @Composable
@@ -378,58 +639,6 @@ private fun StatusPanel(
 }
 
 @Composable
-private fun ControlButton(
-    icon: ImageVector,
-    description: String,
-    active: Boolean = false,
-    enabled: Boolean = true,
-    iconModifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    IconButton(onClick = onClick, enabled = enabled) {
-        Icon(
-            icon,
-            contentDescription = description,
-            tint = when {
-                !enabled -> Color.White.copy(alpha = 0.3f)
-                active -> MaterialTheme.colorScheme.primary
-                else -> Color.White
-            },
-            modifier = iconModifier,
-        )
-    }
-}
-
-@Composable
-private fun ShutterButton(onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        shape = CircleShape,
-        color = Color.White,
-        modifier = Modifier
-            .size(60.dp)
-            .border(3.dp, Color.White.copy(alpha = 0.5f), CircleShape)
-            .padding(5.dp),
-    ) {}
-}
-
-@Composable
-private fun RecordButton(recording: Boolean, onClick: () -> Unit) {
-    IconButton(onClick = onClick) {
-        if (recording) {
-            Box(
-                Modifier
-                    .size(22.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(RecordRed),
-            )
-        } else {
-            Icon(Icons.Filled.Videocam, contentDescription = "Record video", tint = RecordRed)
-        }
-    }
-}
-
-@Composable
 private fun RecordingTimer(since: Long, modifier: Modifier = Modifier) {
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     LaunchedEffect(since) {
@@ -442,11 +651,11 @@ private fun RecordingTimer(since: Long, modifier: Modifier = Modifier) {
     Row(
         modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(Scrim)
+            .background(RecordRed)
             .padding(horizontal = 12.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(8.dp).clip(CircleShape).background(RecordRed))
+        Box(Modifier.size(8.dp).clip(CircleShape).background(Color.White))
         Spacer(Modifier.width(8.dp))
         Text("%02d:%02d".format(s / 60, s % 60), color = Color.White, fontFamily = FontFamily.Monospace)
     }
@@ -462,12 +671,17 @@ private fun AboutDialog(onDismiss: () -> Unit) {
         onDismissRequest = onDismiss,
         title = { Text("USB Endoscope Camera Viewer") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Scrollable so everything is reachable in landscape, where the dialog is short.
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Text("Version $version")
                 Text("Free and open source. No ads, no tracking, no internet access.")
                 Text(
-                    "Tips: pinch to zoom, double-tap to reset. Photos go to Pictures/Endoscope, " +
-                        "videos to Movies/Endoscope.",
+                    "Tips: pinch or tap 1× / 2× / 4× to zoom, double-tap to toggle zoom. " +
+                        "Rotate and mirror are in the options menu (top right). " +
+                        "Photos go to Pictures/Endoscope, videos to Movies/Endoscope.",
                 )
                 Spacer(Modifier.height(4.dp))
                 Text("Open-source components", style = MaterialTheme.typography.titleSmall)
@@ -480,9 +694,7 @@ private fun AboutDialog(onDismiss: () -> Unit) {
         confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
         dismissButton = {
             TextButton(onClick = {
-                runCatching {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, REPO_URL.toUri()))
-                }
+                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, REPO_URL.toUri())) }
             }) { Text("Source code") }
         },
     )

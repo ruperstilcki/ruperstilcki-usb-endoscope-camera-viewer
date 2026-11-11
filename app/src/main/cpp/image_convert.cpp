@@ -53,6 +53,36 @@ void nv12ToRgba(const uint8_t *src, uint8_t *dst, int width, int height) {
     }
 }
 
+void zoomRgba(const uint8_t *src, uint8_t *dst, int width, int height, float zoom) {
+    const float cw = width / zoom, ch = height / zoom;
+    const float x0 = (width - cw) / 2.f, y0 = (height - ch) / 2.f;
+    const float sx = cw / width, sy = ch / height;
+    for (int y = 0; y < height; ++y) {
+        float fy = y0 + (y + 0.5f) * sy - 0.5f;
+        if (fy < 0) fy = 0;
+        int iy = static_cast<int>(fy);
+        if (iy > height - 2) iy = height - 2;
+        const int wy = static_cast<int>((fy - iy) * 256);
+        const uint8_t *r0 = src + static_cast<size_t>(iy) * width * 4;
+        const uint8_t *r1 = r0 + static_cast<size_t>(width) * 4;
+        uint8_t *d = dst + static_cast<size_t>(y) * width * 4;
+        for (int x = 0; x < width; ++x, d += 4) {
+            float fx = x0 + (x + 0.5f) * sx - 0.5f;
+            if (fx < 0) fx = 0;
+            int ix = static_cast<int>(fx);
+            if (ix > width - 2) ix = width - 2;
+            const int wx = static_cast<int>((fx - ix) * 256);
+            const uint8_t *a = r0 + ix * 4, *b = a + 4, *c = r1 + ix * 4, *e = c + 4;
+            for (int k = 0; k < 3; ++k) {
+                const int top = a[k] * (256 - wx) + b[k] * wx;
+                const int bot = c[k] * (256 - wx) + e[k] * wx;
+                d[k] = static_cast<uint8_t>((top * (256 - wy) + bot * wy) >> 16);
+            }
+            d[3] = 255;
+        }
+    }
+}
+
 void rgbaToI420(const uint8_t *src, uint8_t *dst, int width, int height,
                 bool mirrorH, bool mirrorV) {
     uint8_t *yPlane = dst;

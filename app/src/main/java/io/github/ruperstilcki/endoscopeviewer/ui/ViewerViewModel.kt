@@ -49,6 +49,11 @@ enum class Phase {
     Error,
 }
 
+enum class CaptureMode { Photo, Video }
+
+/** Newest saved photo or video, with a small preview for the gallery button. */
+data class SavedMedia(val uri: Uri, val thumbnail: Bitmap?)
+
 data class UiState(
     val phase: Phase = Phase.NoDevice,
     val deviceName: String? = null,
@@ -60,9 +65,10 @@ data class UiState(
     val fps: Float = 0f,
     val stalled: Boolean = false,
     val recordingSince: Long? = null,
-    val lastCapture: Uri? = null,
-    val lastCaptureIsVideo: Boolean = false,
-    val busy: Boolean = false,
+    val lastPhoto: SavedMedia? = null,
+    val lastVideo: SavedMedia? = null,
+    val captureMode: CaptureMode = CaptureMode.Photo,
+    val zoom: Float = 1f,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -100,6 +106,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
                 _events.tryEmit("Camera disconnected")
             }
         }
+        refreshGallery()
         viewModelScope.launch {
             _state.update { it.copy(transform = settings.loadTransform()) }
             usb.devices.collect { list ->
@@ -172,6 +179,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
             connection = conn
             camera = cam
             cam.setSurface(surface)
+            cam.setZoom(_state.value.zoom)
             val modes = cam.modes.sortedWith(compareBy({ it.format.id }, { -it.width * it.height }, { -it.fps }))
             if (modes.isEmpty()) {
                 fail("This camera doesn't offer any supported video format (MJPEG/YUYV).")
@@ -238,6 +246,8 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun onForeground(isForeground: Boolean) {
         foreground = isForeground
+        // Photos/videos may have been deleted in the gallery while we were away.
+        if (isForeground) refreshGallery()
         // User may have granted Camera in system settings while we were in the background.
         if (isForeground && _state.value.phase == Phase.CameraPermissionDenied && hasCameraPermission()) {
             device?.let(::connect)
@@ -271,9 +281,45 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- Capture --------------------------------------------------------------------------
 
+    // ---- Capture mode, zoom, gallery --------------------------------------------------------
+
+    fun setCaptureMode(mode: CaptureMode) {
+        if (_state.value.recordingSince == null) _state.update { it.copy(captureMode = mode) }
+    }
+
+    /** Main (shutter) button: takes a photo or starts/stops recording depending on the mode. */
+    fun shutter() {
+        when (_state.value.captureMode) {
+            CaptureMode.Photo -> capturePhoto()
+            CaptureMode.Video -> toggleRecording()
+        }
+    }
+
+    fun setZoom(zoom: Float) {
+        val z = zoom.coerceIn(1f, MAX_ZOOM)
+        if (z == _state.value.zoom) return
+        _state.update { it.copy(zoom = z) }
+        viewModelScope.launch(cam) { camera?.setZoom(_state.value.zoom) }
+    }
+
+    fun refreshGallery() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val app = getApplication<Application>()
+            fun load(video: Boolean, current: SavedMedia?): SavedMedia? {
+                val uri = MediaStoreSaver.latest(app, video) ?: return null
+                if (current?.uri == uri) return current
+                return SavedMedia(uri, MediaStoreSaver.thumbnail(app, uri, video))
+            }
+            val photo = load(false, _state.value.lastPhoto)
+            val video = load(true, _state.value.lastVideo)
+            _state.update { it.copy(lastPhoto = photo, lastVideo = video) }
+        }
+    }
+
     fun capturePhoto() {
         val mode = _state.value.mode ?: return
         val t = _state.value.transform
+        val zoom = _state.value.zoom
         viewModelScope.launch(cam) {
             val cam = camera ?: return@launch
             val raw = Bitmap.createBitmap(mode.width, mode.height, Bitmap.Config.ARGB_8888)
@@ -281,10 +327,11 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
                 _events.tryEmit("No image yet")
                 return@launch
             }
-            val bitmap = applyTransform(raw, t)
+            val bitmap = applyTransform(applyZoom(raw, zoom), t)
             try {
                 val uri = MediaStoreSaver.savePhoto(getApplication(), bitmap)
-                _state.update { it.copy(lastCapture = uri, lastCaptureIsVideo = false) }
+                _state.update { it.copy(lastPhoto = SavedMedia(uri, thumbnailOf(bitmap))) }
+                refreshGallery()
                 _events.tryEmit("Photo saved to Pictures/Endoscope")
             } catch (e: Exception) {
                 Log.e(TAG, "save photo", e)
@@ -338,7 +385,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         if (target != null) {
             if (ok) {
                 target.finish(getApplication())
-                _state.update { it.copy(lastCapture = target.uri, lastCaptureIsVideo = true) }
+                refreshGallery()
                 _events.tryEmit("Video saved to Movies/Endoscope")
             } else {
                 target.abort(getApplication())
@@ -378,7 +425,15 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         fpsJob?.cancel()
         viewModelScope.launch(cam) {
             closeCameraLocked()
-            _state.update { UiState(phase = phase, transform = it.transform, lastCapture = it.lastCapture, lastCaptureIsVideo = it.lastCaptureIsVideo) }
+            _state.update {
+                UiState(
+                    phase = phase,
+                    transform = it.transform,
+                    lastPhoto = it.lastPhoto,
+                    lastVideo = it.lastVideo,
+                    captureMode = it.captureMode,
+                )
+            }
         }
     }
 
@@ -401,6 +456,23 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
 
     companion object {
         private const val TAG = "ViewerViewModel"
+
+        const val MAX_ZOOM = 8f
+
+        /** Centered digital zoom, output kept at the stream resolution like the recorded video. */
+        fun applyZoom(src: Bitmap, zoom: Float): Bitmap {
+            if (zoom <= 1.01f) return src
+            val w = (src.width / zoom).toInt().coerceAtLeast(1)
+            val h = (src.height / zoom).toInt().coerceAtLeast(1)
+            val crop = Bitmap.createBitmap(src, (src.width - w) / 2, (src.height - h) / 2, w, h)
+            return Bitmap.createScaledBitmap(crop, src.width, src.height, true)
+        }
+
+        private fun thumbnailOf(src: Bitmap): Bitmap {
+            val side = minOf(src.width, src.height)
+            val square = Bitmap.createBitmap(src, (src.width - side) / 2, (src.height - side) / 2, side, side)
+            return Bitmap.createScaledBitmap(square, 192, 192, true)
+        }
 
         fun applyTransform(src: Bitmap, t: ViewTransform): Bitmap {
             if (t.rotation == 0 && !t.mirrorH && !t.mirrorV) return src

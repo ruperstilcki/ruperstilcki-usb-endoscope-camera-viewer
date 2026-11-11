@@ -123,6 +123,11 @@ JNI_FN(nativeFrameCount)(JNIEnv *, jobject, jlong handle) {
 }
 
 extern "C" JNIEXPORT void JNICALL
+JNI_FN(nativeSetZoom)(JNIEnv *, jobject, jlong handle, jfloat zoom) {
+    H(handle)->camera.setZoom(zoom);
+}
+
+extern "C" JNIEXPORT void JNICALL
 JNI_FN(nativeSetRecording)(JNIEnv *, jobject, jlong handle, jboolean enabled, jboolean mirrorH,
                            jboolean mirrorV) {
     Handle *h = H(handle);

@@ -10,10 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
@@ -29,35 +26,27 @@ fun CameraPreview(
     frameWidth: Int,
     frameHeight: Int,
     transform: ViewTransform,
+    zoom: Float,
+    onZoomChange: (Float) -> Unit,
     onSurfaceAvailable: (Surface) -> Unit,
     onSurfaceDestroyed: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var zoom by remember { mutableFloatStateOf(1f) }
-    var pan by remember { mutableStateOf(Offset.Zero) }
+    // Gesture callbacks are created once; read the latest zoom through this state.
+    val currentZoom by rememberUpdatedState(zoom)
+    val pan = Offset.Zero
 
     Box(
         modifier
             .fillMaxSize()
             .pointerInput(Unit) {
-                detectTransformGestures { _, panChange, zoomChange, _ ->
-                    zoom = (zoom * zoomChange).coerceIn(1f, 8f)
-                    val maxX = size.width * (zoom - 1f) / 2f
-                    val maxY = size.height * (zoom - 1f) / 2f
-                    pan = Offset(
-                        (pan.x + panChange.x).coerceIn(-maxX, maxX),
-                        (pan.y + panChange.y).coerceIn(-maxY, maxY),
-                    )
+                detectTransformGestures { _, _, zoomChange, _ ->
+                    onZoomChange(currentZoom * zoomChange)
                 }
             }
             .pointerInput(Unit) {
                 detectTapGestures(onDoubleTap = {
-                    if (zoom > 1.01f) {
-                        zoom = 1f
-                        pan = Offset.Zero
-                    } else {
-                        zoom = 2.5f
-                    }
+                    onZoomChange(if (currentZoom > 1.01f) 1f else 2f)
                 })
             },
     ) {

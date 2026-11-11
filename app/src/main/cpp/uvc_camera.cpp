@@ -211,7 +211,14 @@ void UvcCamera::onFrame(uvc_frame_t *frame) {
         i420_.resize(size);
         {
             std::lock_guard<std::mutex> fl(frameMutex_);
-            convert::rgbaToI420(rgba_.data(), i420_.data(), frameW_, frameH_, recMirrorH_, recMirrorV_);
+            const float zoom = zoom_.load();
+            const uint8_t *src = rgba_.data();
+            if (zoom > 1.01f) {
+                zoomed_.resize(rgba_.size());
+                convert::zoomRgba(rgba_.data(), zoomed_.data(), frameW_, frameH_, zoom);
+                src = zoomed_.data();
+            }
+            convert::rgbaToI420(src, i420_.data(), frameW_, frameH_, recMirrorH_, recMirrorV_);
         }
         record_(i420_.data(), size, now - recStartUs_);
     }
