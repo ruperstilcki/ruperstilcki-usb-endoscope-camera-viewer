@@ -133,6 +133,9 @@ class VideoRecorder(
         }
     }
 
+    private var rowBuf = ByteArray(0)
+
+    /** Copies planar I420 into the encoder's Image, whatever plane layout it uses (I420, NV12, NV21…). */
     private fun copyI420(src: ByteBuffer, image: android.media.Image) {
         val planes = image.planes
         val dims = arrayOf(width to height, width / 2 to height / 2, width / 2 to height / 2)
@@ -143,20 +146,23 @@ class VideoRecorder(
             val dst = plane.buffer
             val rowStride = plane.rowStride
             val pixelStride = plane.pixelStride
+            src.clear()
             if (pixelStride == 1 && rowStride == w) {
-                src.limit(offset + w * h).position(offset)
+                src.position(offset).limit(offset + w * h)
+                dst.position(0)
                 dst.put(src)
             } else {
+                if (rowBuf.size < w) rowBuf = ByteArray(w)
                 for (row in 0 until h) {
+                    src.position(offset + row * w)
+                    src.get(rowBuf, 0, w)
                     val rowStart = row * rowStride
                     if (pixelStride == 1) {
-                        src.limit(offset + row * w + w).position(offset + row * w)
                         dst.position(rowStart)
-                        dst.put(src)
+                        dst.put(rowBuf, 0, w)
                     } else {
-                        for (col in 0 until w) {
-                            dst.put(rowStart + col * pixelStride, src.get(offset + row * w + col))
-                        }
+                        // Interleaved chroma: the last pixel of a plane may end before the buffer's limit.
+                        for (col in 0 until w) dst.put(rowStart + col * pixelStride, rowBuf[col])
                     }
                 }
             }

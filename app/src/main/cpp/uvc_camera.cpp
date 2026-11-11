@@ -55,10 +55,12 @@ std::string UvcCamera::open(int fd) {
     close();
 
     // Android apps cannot enumerate /dev/bus/usb; we only ever wrap the fd UsbManager gave us.
-    libusb_init_option opts[1];
+    libusb_init_option opts[2];
     opts[0].option = LIBUSB_OPTION_NO_DEVICE_DISCOVERY;
     opts[0].value.ival = 0;
-    int r = libusb_init_context(&usb_, opts, 1);
+    opts[1].option = LIBUSB_OPTION_LOG_LEVEL;
+    opts[1].value.ival = LIBUSB_LOG_LEVEL_WARNING;  // USB errors show up in logcat (tag "libusb")
+    int r = libusb_init_context(&usb_, opts, 2);
     if (r != LIBUSB_SUCCESS) {
         usb_ = nullptr;
         return std::string("libusb init failed: ") + libusb_error_name(r);

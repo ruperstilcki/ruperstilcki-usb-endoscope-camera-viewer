@@ -15,6 +15,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.ruperstilcki.endoscopeviewer.camera.MediaStoreSaver
+import io.github.ruperstilcki.endoscopeviewer.camera.PixelFormat
 import io.github.ruperstilcki.endoscopeviewer.camera.StreamMode
 import io.github.ruperstilcki.endoscopeviewer.camera.UvcCamera
 import io.github.ruperstilcki.endoscopeviewer.camera.VideoRecorder
@@ -185,20 +186,33 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * Starts [mode]; if the phone's USB stack refuses it (usually bandwidth/memory limits), tries
+     * [fallback] and then a few lower-bandwidth modes before giving up.
+     */
     private suspend fun startStreamLocked(mode: StreamMode, fallback: StreamMode?) {
         val cam = camera ?: return
-        try {
-            cam.start(mode)
-            _state.update { it.copy(phase = Phase.Streaming, mode = mode, message = null, stalled = false) }
-            startFpsMonitor()
-        } catch (e: Exception) {
-            Log.w(TAG, "start $mode failed", e)
-            if (fallback != null && fallback != mode) {
-                startStreamLocked(fallback, null)
-            } else {
-                fail(e.message ?: "Could not start video stream")
+        val area = { m: StreamMode -> m.width * m.height }
+        val candidates = (listOf(mode) + listOfNotNull(fallback) +
+            _state.value.modes
+                .filter { area(it) < area(mode) || (area(it) == area(mode) && it.fps < mode.fps) }
+                .sortedWith(compareByDescending<StreamMode> { it.format == PixelFormat.MJPEG }.thenByDescending(area))
+                .distinctBy { it.width to it.height }
+                .take(3)).distinct()
+        var lastError: Exception? = null
+        for (candidate in candidates) {
+            try {
+                cam.start(candidate)
+                _state.update { it.copy(phase = Phase.Streaming, mode = candidate, message = null, stalled = false) }
+                if (candidate != mode) _events.tryEmit("Switched to ${candidate.width}×${candidate.height} — the camera couldn't start at the higher setting")
+                startFpsMonitor()
+                return
+            } catch (e: Exception) {
+                Log.w(TAG, "start $candidate failed", e)
+                lastError = e
             }
         }
+        fail(lastError?.message ?: "Could not start video stream")
     }
 
     fun selectMode(mode: StreamMode) {

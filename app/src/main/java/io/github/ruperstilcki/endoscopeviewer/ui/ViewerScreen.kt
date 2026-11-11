@@ -151,15 +151,20 @@ fun ViewerScreen(vm: ViewerViewModel) {
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
             val landscape = maxWidth > maxHeight
 
+            // In landscape the control column owns the right edge, so About moves into it.
+            val aboutInColumn = landscape && state.phase == Phase.Streaming
             TopBar(
                 state = state,
                 onSelectMode = vm::selectMode,
-                onAbout = { showAbout = true },
+                onAbout = if (aboutInColumn) null else ({ showAbout = true }),
                 modifier = Modifier.align(Alignment.TopCenter),
             )
 
             if (state.phase == Phase.Streaming) {
                 val controls = @Composable {
+                    if (aboutInColumn) {
+                        ControlButton(Icons.AutoMirrored.Filled.HelpOutline, "About") { showAbout = true }
+                    }
                     ControlButton(Icons.AutoMirrored.Filled.RotateRight, "Rotate", onClick = vm::rotate)
                     ControlButton(
                         Icons.Filled.Flip, "Mirror horizontally",
@@ -247,7 +252,7 @@ fun ViewerScreen(vm: ViewerViewModel) {
 private fun TopBar(
     state: UiState,
     onSelectMode: (io.github.ruperstilcki.endoscopeviewer.camera.StreamMode) -> Unit,
-    onAbout: () -> Unit,
+    onAbout: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
@@ -295,8 +300,10 @@ private fun TopBar(
             }
         }
         Spacer(Modifier.weight(1f))
-        IconButton(onClick = onAbout) {
-            Icon(Icons.AutoMirrored.Filled.HelpOutline, contentDescription = "About", tint = Color.White)
+        if (onAbout != null) {
+            IconButton(onClick = onAbout) {
+                Icon(Icons.AutoMirrored.Filled.HelpOutline, contentDescription = "About", tint = Color.White)
+            }
         }
     }
 }

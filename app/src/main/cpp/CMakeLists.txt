@@ -39,6 +39,14 @@ target_include_directories(uvc PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/include
         ${TP}/libuvc/include)
 target_compile_options(uvc PRIVATE -w)
+# Android kernels (e.g. Xiaomi) fail large isochronous URBs with ENOMEM because usbfs needs one
+# physically contiguous buffer per URB. Use small transfers (8 packets ≈ 24 KB, 1 ms each) and
+# more of them in flight instead of libuvc's default 32 packets ≈ 96 KB.
+target_compile_definitions(uvc PRIVATE
+        LIBUVC_PACKETS_PER_TRANSFER_MAX=8
+        LIBUVC_NUM_TRANSFER_BUFS=32)
+# Uncomment for verbose libuvc logging in logcat (tag "libuvc"):
+# target_compile_definitions(uvc PRIVATE UVC_DEBUGGING)
 target_link_libraries(uvc PUBLIC usb-1.0)
 
 # ---------------------------------------------------------------------------
