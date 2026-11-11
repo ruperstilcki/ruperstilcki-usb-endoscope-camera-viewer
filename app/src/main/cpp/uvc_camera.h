@@ -58,8 +58,12 @@ public:
     void setRecording(RecordCallback cb, bool mirrorH, bool mirrorV);
     void clearRecording();
 
-    /** Centered digital zoom applied to recorded video (preview zoom is done by the view). */
-    void setZoom(float zoom) { zoom_.store(zoom < 1.f ? 1.f : zoom); }
+    /** Digital zoom for recorded video around (cx, cy) in 0..1 frame coordinates. */
+    void setZoom(float zoom, float cx, float cy) {
+        zoomCx_.store(cx);
+        zoomCy_.store(cy);
+        zoom_.store(zoom < 1.f ? 1.f : zoom);
+    }
 
     int64_t frameCount() const { return frameCount_.load(); }
     int64_t errorCount() const { return errorCount_.load(); }
@@ -95,6 +99,8 @@ private:
     std::vector<uint8_t> i420_;
     std::vector<uint8_t> zoomed_;
     std::atomic<float> zoom_{1.f};
+    std::atomic<float> zoomCx_{0.5f};
+    std::atomic<float> zoomCy_{0.5f};
     int64_t recStartUs_ = -1;
 
     std::atomic<int64_t> frameCount_{0};

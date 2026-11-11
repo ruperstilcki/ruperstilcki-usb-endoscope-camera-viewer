@@ -53,9 +53,13 @@ void nv12ToRgba(const uint8_t *src, uint8_t *dst, int width, int height) {
     }
 }
 
-void zoomRgba(const uint8_t *src, uint8_t *dst, int width, int height, float zoom) {
+void zoomRgba(const uint8_t *src, uint8_t *dst, int width, int height, float zoom, float cx, float cy) {
     const float cw = width / zoom, ch = height / zoom;
-    const float x0 = (width - cw) / 2.f, y0 = (height - ch) / 2.f;
+    float x0 = cx * width - cw / 2.f, y0 = cy * height - ch / 2.f;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x0 > width - cw) x0 = width - cw;
+    if (y0 > height - ch) y0 = height - ch;
     const float sx = cw / width, sy = ch / height;
     for (int y = 0; y < height; ++y) {
         float fy = y0 + (y + 0.5f) * sy - 0.5f;

@@ -69,6 +69,9 @@ data class UiState(
     val lastVideo: SavedMedia? = null,
     val captureMode: CaptureMode = CaptureMode.Photo,
     val zoom: Float = 1f,
+    /** Point of the raw frame (0..1) shown at the centre of the screen when zoomed. */
+    val zoomX: Float = 0.5f,
+    val zoomY: Float = 0.5f,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -179,7 +182,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
             connection = conn
             camera = cam
             cam.setSurface(surface)
-            cam.setZoom(_state.value.zoom)
+            _state.value.let { cam.setZoom(it.zoom, it.zoomX, it.zoomY) }
             val modes = cam.modes.sortedWith(compareBy({ it.format.id }, { -it.width * it.height }, { -it.fps }))
             if (modes.isEmpty()) {
                 fail("This camera doesn't offer any supported video format (MJPEG/YUYV).")
@@ -295,11 +298,17 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun setZoom(zoom: Float) {
+    /** Sets zoom, optionally moving its centre (0..1 frame coordinates); the centre is clamped so
+     *  the zoomed window always stays inside the picture. */
+    fun setZoom(zoom: Float, centerX: Float = _state.value.zoomX, centerY: Float = _state.value.zoomY) {
         val z = zoom.coerceIn(1f, MAX_ZOOM)
-        if (z == _state.value.zoom) return
-        _state.update { it.copy(zoom = z) }
-        viewModelScope.launch(cam) { camera?.setZoom(_state.value.zoom) }
+        val half = 0.5f / z
+        val cx = centerX.coerceIn(half, 1f - half)
+        val cy = centerY.coerceIn(half, 1f - half)
+        val s = _state.value
+        if (z == s.zoom && cx == s.zoomX && cy == s.zoomY) return
+        _state.update { it.copy(zoom = z, zoomX = cx, zoomY = cy) }
+        viewModelScope.launch(cam) { _state.value.let { camera?.setZoom(it.zoom, it.zoomX, it.zoomY) } }
     }
 
     fun refreshGallery() {
@@ -320,6 +329,8 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         val mode = _state.value.mode ?: return
         val t = _state.value.transform
         val zoom = _state.value.zoom
+        val zx = _state.value.zoomX
+        val zy = _state.value.zoomY
         viewModelScope.launch(cam) {
             val cam = camera ?: return@launch
             val raw = Bitmap.createBitmap(mode.width, mode.height, Bitmap.Config.ARGB_8888)
@@ -327,7 +338,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
                 _events.tryEmit("No image yet")
                 return@launch
             }
-            val bitmap = applyTransform(applyZoom(raw, zoom), t)
+            val bitmap = applyTransform(applyZoom(raw, zoom, zx, zy), t)
             try {
                 val uri = MediaStoreSaver.savePhoto(getApplication(), bitmap)
                 _state.update { it.copy(lastPhoto = SavedMedia(uri, thumbnailOf(bitmap))) }
@@ -459,12 +470,14 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
 
         const val MAX_ZOOM = 8f
 
-        /** Centered digital zoom, output kept at the stream resolution like the recorded video. */
-        fun applyZoom(src: Bitmap, zoom: Float): Bitmap {
+        /** Digital zoom around (cx, cy); output kept at the stream resolution like the recorded video. */
+        fun applyZoom(src: Bitmap, zoom: Float, cx: Float, cy: Float): Bitmap {
             if (zoom <= 1.01f) return src
             val w = (src.width / zoom).toInt().coerceAtLeast(1)
             val h = (src.height / zoom).toInt().coerceAtLeast(1)
-            val crop = Bitmap.createBitmap(src, (src.width - w) / 2, (src.height - h) / 2, w, h)
+            val x = (cx * src.width - w / 2f).toInt().coerceIn(0, src.width - w)
+            val y = (cy * src.height - h / 2f).toInt().coerceIn(0, src.height - h)
+            val crop = Bitmap.createBitmap(src, x, y, w, h)
             return Bitmap.createScaledBitmap(crop, src.width, src.height, true)
         }
 

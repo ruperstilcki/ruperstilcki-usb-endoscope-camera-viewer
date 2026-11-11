@@ -16,6 +16,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -37,6 +38,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.automirrored.filled.RotateRight
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Flip
 import androidx.compose.material.icons.filled.Image
@@ -50,6 +52,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -165,7 +168,9 @@ fun ViewerScreen(vm: ViewerViewModel) {
                 frameHeight = mode.height,
                 transform = state.transform,
                 zoom = state.zoom,
-                onZoomChange = vm::setZoom,
+                zoomX = state.zoomX,
+                zoomY = state.zoomY,
+                onZoomChange = { z, x, y -> vm.setZoom(z, x, y) },
                 onSurfaceAvailable = vm::onSurfaceAvailable,
                 onSurfaceDestroyed = vm::onSurfaceDestroyed,
             )
@@ -208,6 +213,7 @@ fun ViewerScreen(vm: ViewerViewModel) {
                         media = state.lastPhoto,
                         isVideo = false,
                         onClick = { state.lastPhoto?.let { openMedia(context, it.uri, video = false) } },
+                        onLongClick = { state.lastPhoto?.let { openMedia(context, it.uri, video = false, choose = true) } },
                     )
                 }
                 val videoButton = @Composable {
@@ -215,6 +221,7 @@ fun ViewerScreen(vm: ViewerViewModel) {
                         media = state.lastVideo,
                         isVideo = true,
                         onClick = { state.lastVideo?.let { openMedia(context, it.uri, video = true) } },
+                        onLongClick = { state.lastVideo?.let { openMedia(context, it.uri, video = true, choose = true) } },
                     )
                 }
                 val shutter = @Composable {
@@ -232,17 +239,18 @@ fun ViewerScreen(vm: ViewerViewModel) {
                         verticalArrangement = Arrangement.SpaceEvenly,
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
+                        // Symmetric column: photo thumb, PHOTO, shutter, VIDEO, video thumb — so the
+                        // shutter sits exactly in the middle. Labels keep their space while recording
+                        // so the shutter never moves under the finger.
                         photoButton()
-                        // Keep the selector's space while recording so the shutter never moves under the finger.
-                        Box(Modifier.alpha(if (recording) 0f else 1f)) {
-                            ModeSelector(state.captureMode, { if (!recording) vm.setCaptureMode(it) }, vertical = true)
-                        }
+                        ModeLabel(CaptureMode.Photo, state.captureMode, hidden = recording, onSelect = vm::setCaptureMode)
                         shutter()
+                        ModeLabel(CaptureMode.Video, state.captureMode, hidden = recording, onSelect = vm::setCaptureMode)
                         videoButton()
                     }
                     ZoomControl(
                         zoom = state.zoom,
-                        onZoom = vm::setZoom,
+                        onZoom = { vm.setZoom(it) },
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .padding(end = endInset, bottom = 16.dp),
@@ -254,7 +262,7 @@ fun ViewerScreen(vm: ViewerViewModel) {
                             .fillMaxWidth(),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        ZoomControl(state.zoom, vm::setZoom, Modifier.padding(bottom = 12.dp))
+                        ZoomControl(state.zoom, { vm.setZoom(it) }, Modifier.padding(bottom = 12.dp))
                         Column(
                             Modifier
                                 .fillMaxWidth()
@@ -262,8 +270,14 @@ fun ViewerScreen(vm: ViewerViewModel) {
                                 .padding(top = 10.dp, bottom = 20.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            Box(Modifier.height(32.dp), contentAlignment = Alignment.Center) {
-                                if (!recording) ModeSelector(state.captureMode, vm::setCaptureMode, vertical = false)
+                            Row(
+                                Modifier.height(32.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                CaptureMode.entries.forEach {
+                                    ModeLabel(it, state.captureMode, hidden = recording, onSelect = vm::setCaptureMode)
+                                }
                             }
                             Spacer(Modifier.height(10.dp))
                             Row(
@@ -315,12 +329,16 @@ fun ViewerScreen(vm: ViewerViewModel) {
     if (showAbout) AboutDialog(onDismiss = { showAbout = false })
 }
 
-private fun openMedia(context: Context, uri: Uri, video: Boolean) {
+/**
+ * Opens a saved photo/video in the user's viewer. The exact MIME type (not image/\*) is used so
+ * Android can remember an "Always" choice. [choose] forces the app picker for this one time.
+ */
+private fun openMedia(context: Context, uri: Uri, video: Boolean, choose: Boolean = false) {
     val intent = Intent(Intent.ACTION_VIEW)
-        .setDataAndType(uri, if (video) "video/*" else "image/*")
+        .setDataAndType(uri, if (video) "video/mp4" else "image/jpeg")
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     try {
-        context.startActivity(intent)
+        context.startActivity(if (choose) Intent.createChooser(intent, "Open with") else intent)
     } catch (_: ActivityNotFoundException) {
     }
 }
@@ -335,6 +353,7 @@ private fun TopBar(
     onAbout: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var showDefaults by remember { mutableStateOf(false) }
     var modeMenu by remember { mutableStateOf(false) }
     var viewMenu by remember { mutableStateOf(false) }
     val active = state.phase == Phase.Streaming || state.phase == Phase.Paused
@@ -409,11 +428,109 @@ private fun TopBar(
                         trailingIcon = { if (t.mirrorV) Icon(Icons.Filled.Check, null) },
                         onClick = onMirrorV,
                     )
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                        text = { Text("Default viewer apps") },
+                        leadingIcon = { Icon(Icons.Filled.Apps, null) },
+                        onClick = {
+                            viewMenu = false
+                            showDefaults = true
+                        },
+                    )
                 }
             }
             Spacer(Modifier.width(8.dp))
         }
         RoundIconButton(Icons.AutoMirrored.Filled.HelpOutline, "About", onClick = onAbout)
+    }
+    if (showDefaults) {
+        DefaultViewersDialog(state.lastPhoto?.uri, state.lastVideo?.uri, onDismiss = { showDefaults = false })
+    }
+}
+
+/** The app Android opens [mimeType] with without asking, or null if the user is asked each time. */
+private fun defaultViewer(context: Context, uri: Uri, mimeType: String): Pair<String, String>? {
+    val pm = context.packageManager
+    // Resolve exactly what tapping a thumbnail sends, so the answer matches what the user sees.
+    val probe = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mimeType)
+    val info = pm.resolveActivity(probe, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo ?: return null
+    // With no default set, Android resolves to its own chooser ("android" / intent resolver).
+    val pkg = info.packageName
+    if (pkg == "android" || pkg.contains("intentresolver") || pkg.contains("resolver")) return null
+    val label = runCatching { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
+    return pkg to label
+}
+
+/** Opens the system settings page of [pkg], where "Open by default" → "Clear defaults" lives. */
+private fun openAppDetails(context: Context, pkg: String) {
+    runCatching {
+        context.startActivity(
+            Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS).setData("package:$pkg".toUri()),
+        )
+    }
+}
+
+/**
+ * Apps can't clear another app's "Always" choice, so this shows which app is the default for
+ * photos and videos and takes the user straight to that app's settings to clear it.
+ */
+@Composable
+private fun DefaultViewersDialog(photoUri: Uri?, videoUri: Uri?, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    // Re-read on every open/resume so the dialog reflects a default that was just cleared.
+    var refresh by remember { mutableIntStateOf(0) }
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) refresh++
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+    val photo = remember(refresh, photoUri) {
+        defaultViewer(context, photoUri ?: "content://media/external/images/media/1".toUri(), "image/jpeg")
+    }
+    val video = remember(refresh, videoUri) {
+        defaultViewer(context, videoUri ?: "content://media/external/video/media/1".toUri(), "video/mp4")
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Default viewer apps") },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    "When you pick \"Always\", Android remembers that app. Only Android can forget it: " +
+                        "tap Change, then \"Open by default\" → \"Clear defaults\".",
+                    fontSize = 14.sp,
+                )
+                DefaultViewerRow("Photos", photo, onChange = { photo?.let { openAppDetails(context, it.first) } })
+                DefaultViewerRow("Videos", video, onChange = { video?.let { openAppDetails(context, it.first) } })
+                Text(
+                    "Tip: long-press a gallery thumbnail to open it with another app just once.",
+                    fontSize = 13.sp,
+                    color = Color.Gray,
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+    )
+}
+
+@Composable
+private fun DefaultViewerRow(title: String, app: Pair<String, String>?, onChange: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(
+                app?.second ?: "Not set — you'll be asked each time",
+                fontSize = 13.sp,
+                color = Color.Gray,
+            )
+        }
+        if (app != null) TextButton(onClick = onChange) { Text("Change") }
     }
 }
 
@@ -430,28 +547,20 @@ private fun RoundIconButton(icon: ImageVector, description: String, onClick: () 
 }
 
 @Composable
-private fun ModeSelector(mode: CaptureMode, onSelect: (CaptureMode) -> Unit, vertical: Boolean) {
-    val items = @Composable {
-        CaptureMode.entries.forEach { m ->
-            val selected = m == mode
-            Text(
-                if (m == CaptureMode.Photo) "PHOTO" else "VIDEO",
-                color = if (selected) Accent else Color.White.copy(alpha = 0.8f),
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                fontSize = 13.sp,
-                letterSpacing = 1.sp,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(14.dp))
-                    .clickable { onSelect(m) }
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-            )
-        }
-    }
-    if (vertical) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) { items() }
-    } else {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { items() }
-    }
+private fun ModeLabel(mode: CaptureMode, current: CaptureMode, hidden: Boolean, onSelect: (CaptureMode) -> Unit) {
+    val selected = mode == current
+    Text(
+        if (mode == CaptureMode.Photo) "PHOTO" else "VIDEO",
+        color = if (selected) Accent else Color.White.copy(alpha = 0.8f),
+        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+        fontSize = 13.sp,
+        letterSpacing = 1.sp,
+        modifier = Modifier
+            .alpha(if (hidden) 0f else 1f)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(enabled = !hidden) { onSelect(mode) }
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+    )
 }
 
 /** Camera-app style main button: white for photo, red dot for video, red square while recording. */
@@ -478,7 +587,7 @@ private fun ShutterButton(mode: CaptureMode, recording: Boolean, onClick: () -> 
 }
 
 @Composable
-private fun GalleryButton(media: SavedMedia?, isVideo: Boolean, onClick: () -> Unit) {
+private fun GalleryButton(media: SavedMedia?, isVideo: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
     val shape = RoundedCornerShape(12.dp)
     Box(
         Modifier
@@ -486,7 +595,7 @@ private fun GalleryButton(media: SavedMedia?, isVideo: Boolean, onClick: () -> U
             .clip(shape)
             .border(2.dp, Color.White.copy(alpha = if (media != null) 0.9f else 0.3f), shape)
             .background(Color(0x33FFFFFF))
-            .clickable(enabled = media != null, onClick = onClick),
+            .combinedClickable(enabled = media != null, onClick = onClick, onLongClick = onLongClick),
         contentAlignment = Alignment.Center,
     ) {
         val thumb = media?.thumbnail
@@ -679,9 +788,14 @@ private fun AboutDialog(onDismiss: () -> Unit) {
                 Text("Version $version")
                 Text("Free and open source. No ads, no tracking, no internet access.")
                 Text(
-                    "Tips: pinch or tap 1× / 2× / 4× to zoom, double-tap to toggle zoom. " +
-                        "Rotate and mirror are in the options menu (top right). " +
+                    "Tips: pinch or tap 1× / 2× / 4× to zoom, drag to move around, double-tap a spot " +
+                        "to zoom in on it. Rotate and mirror are in the options menu (top right). " +
                         "Photos go to Pictures/Endoscope, videos to Movies/Endoscope.",
+                )
+                Text(
+                    "Long-press a gallery thumbnail to open it with a different app. To change the " +
+                        "app that opens them by default, use \"Default viewer apps\" in the " +
+                        "options menu.",
                 )
                 Spacer(Modifier.height(4.dp))
                 Text("Open-source components", style = MaterialTheme.typography.titleSmall)

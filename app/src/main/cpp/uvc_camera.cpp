@@ -215,7 +215,7 @@ void UvcCamera::onFrame(uvc_frame_t *frame) {
             const uint8_t *src = rgba_.data();
             if (zoom > 1.01f) {
                 zoomed_.resize(rgba_.size());
-                convert::zoomRgba(rgba_.data(), zoomed_.data(), frameW_, frameH_, zoom);
+                convert::zoomRgba(rgba_.data(), zoomed_.data(), frameW_, frameH_, zoom, zoomCx_.load(), zoomCy_.load());
                 src = zoomed_.data();
             }
             convert::rgbaToI420(src, i420_.data(), frameW_, frameH_, recMirrorH_, recMirrorV_);

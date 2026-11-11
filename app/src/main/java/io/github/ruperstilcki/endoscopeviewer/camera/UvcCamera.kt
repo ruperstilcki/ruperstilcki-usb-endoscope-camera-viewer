@@ -78,10 +78,10 @@ class UvcCamera private constructor() {
     @Synchronized
     fun copyFrame(bitmap: Bitmap): Boolean = isOpen && nativeCopyFrame(handle, bitmap)
 
-    /** Centered digital zoom for recorded video. */
+    /** Digital zoom for recorded video around ([cx], [cy]) in 0..1 frame coordinates. */
     @Synchronized
-    fun setZoom(zoom: Float) {
-        if (isOpen) nativeSetZoom(handle, zoom)
+    fun setZoom(zoom: Float, cx: Float, cy: Float) {
+        if (isOpen) nativeSetZoom(handle, zoom, cx, cy)
     }
 
     @Synchronized
@@ -121,7 +121,7 @@ class UvcCamera private constructor() {
     private external fun nativeSetSurface(handle: Long, surface: Surface?)
     private external fun nativeCopyFrame(handle: Long, bitmap: Bitmap): Boolean
     private external fun nativeFrameCount(handle: Long): Long
-    private external fun nativeSetZoom(handle: Long, zoom: Float)
+    private external fun nativeSetZoom(handle: Long, zoom: Float, cx: Float, cy: Float)
     private external fun nativeSetRecording(handle: Long, enabled: Boolean, mirrorH: Boolean, mirrorV: Boolean)
 
     companion object {
