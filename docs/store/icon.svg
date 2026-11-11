@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108"><defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFD24A"/><stop offset="0.45" stop-color="#FF7A1A"/><stop offset="1" stop-color="#B3123A"/></linearGradient></defs><rect width="108" height="108" fill="url(#bg)"/><g transform="translate(108 0) scale(-1 1)">
+<defs>
+<linearGradient id="metal" x1="0" y1="-12" x2="0" y2="12" gradientUnits="userSpaceOnUse">
+ <stop offset="0" stop-color="#5E6A73"/><stop offset=".18" stop-color="#F4F7F9"/><stop offset=".35" stop-color="#C9D1D7"/><stop offset=".62" stop-color="#8A969F"/><stop offset=".85" stop-color="#C2CBD2"/><stop offset="1" stop-color="#4A545C"/></linearGradient>
+<linearGradient id="dark" x1="0" y1="-12" x2="0" y2="12" gradientUnits="userSpaceOnUse">
+ <stop offset="0" stop-color="#3A434A"/><stop offset=".25" stop-color="#8E99A2"/><stop offset=".6" stop-color="#4B555D"/><stop offset="1" stop-color="#22282D"/></linearGradient>
+<linearGradient id="rubber" x1="0" y1="-9" x2="0" y2="9" gradientUnits="userSpaceOnUse">
+ <stop offset="0" stop-color="#111"/><stop offset=".3" stop-color="#4A4F54"/><stop offset="1" stop-color="#0A0A0A"/></linearGradient>
+<radialGradient id="lens" cx="-1.5" cy="-2" r="7" gradientUnits="userSpaceOnUse">
+ <stop offset="0" stop-color="#9FE8FF"/><stop offset=".35" stop-color="#2C7FC4"/><stop offset=".8" stop-color="#0A1F3A"/><stop offset="1" stop-color="#05101E"/></radialGradient>
+<radialGradient id="glow" cx="0" cy="0" r="26" gradientUnits="userSpaceOnUse">
+ <stop offset="0" stop-color="#FFF4C2" stop-opacity=".75"/><stop offset=".5" stop-color="#FFE38A" stop-opacity=".25"/><stop offset="1" stop-color="#FFE38A" stop-opacity="0"/></radialGradient>
+</defs>
+<g transform="translate(54 54) scale(1.12) translate(-54 -54)"><g transform="translate(58 47) rotate(-40) translate(22 0)"><circle r="30" fill="url(#glow)"/></g>
+<!-- cable -->
+<path d="M37,66 C26,76 24,88 34,96 C44,104 64,98 84,110" fill="none" stroke="#000" stroke-opacity=".35" stroke-width="9" stroke-linecap="round" transform="translate(1.5 2)"/>
+<path d="M37,66 C26,76 24,88 34,96 C44,104 64,98 84,110" fill="none" stroke="#16191C" stroke-width="7.5" stroke-linecap="round"/>
+<path d="M37,66 C26,76 24,88 34,96 C44,104 64,98 84,110" fill="none" stroke="#5A6168" stroke-width="1.6" stroke-linecap="round" transform="translate(-1.2 -1.2)" opacity=".8"/>
+<g transform="translate(58 47) rotate(-40)">
+ <!-- strain relief -->
+ <path d="M-40,-6 L-26,-9 L-26,9 L-40,6 Z" fill="url(#rubber)"/>
+ <!-- body -->
+ <rect x="-27" y="-11" width="38" height="22" rx="2" fill="url(#metal)"/>
+ <rect x="-12" y="-11.5" width="4" height="23" fill="url(#dark)"/>
+ <rect x="-22" y="-11.2" width="1.4" height="22.4" fill="#000" opacity=".25"/>
+ <!-- head (slightly larger) -->
+ <rect x="10" y="-12.5" width="12" height="25" rx="2" fill="url(#metal)"/>
+ <!-- face -->
+ <ellipse cx="22" cy="0" rx="6.5" ry="12.5" fill="#1A2026"/>
+ <ellipse cx="22" cy="0" rx="5.6" ry="11.2" fill="#0B0F13"/>
+</g>
+<!-- face details drawn un-rotated-perspective: use same transform -->
+<g transform="translate(58 47) rotate(-40) translate(22 0) scale(0.5 1)">
+ 
+ <g fill="#FFF6C8"><circle cx="0.00" cy="-8.30" r="1.45"/><circle cx="4.88" cy="-6.71" r="1.45"/><circle cx="7.89" cy="-2.56" r="1.45"/><circle cx="7.89" cy="2.56" r="1.45"/><circle cx="4.88" cy="6.71" r="1.45"/><circle cx="0.00" cy="8.30" r="1.45"/><circle cx="-4.88" cy="6.71" r="1.45"/><circle cx="-7.89" cy="2.56" r="1.45"/><circle cx="-7.89" cy="-2.56" r="1.45"/><circle cx="-4.88" cy="-6.71" r="1.45"/></g>
+ <circle r="5.6" fill="#2A3138"/><circle r="4.9" fill="url(#lens)"/>
+ <ellipse cx="-1.6" cy="-1.8" rx="1.6" ry="1" fill="#fff" opacity=".9"/>
+</g>
+</g></g></svg>

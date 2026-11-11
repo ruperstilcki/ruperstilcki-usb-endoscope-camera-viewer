@@ -1,30 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Themed-icon version: single colour silhouette (Android tints it). -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path
-        android:pathData="M58,68 C70,84 92,80 106,102"
-        android:strokeColor="#FF000000"
-        android:strokeWidth="9"
-        android:strokeLineCap="round" />
-    <group android:pivotX="50" android:pivotY="50" android:scaleX="1.2" android:scaleY="1.2">
-        <!-- bezel ring with LED holes and lens -->
-        <path
-            android:fillColor="#FF000000"
-            android:fillType="evenOdd"
-            android:pathData="M50,50m-22,0a22,22 0,1 1,44 0a22,22 0,1 1,-44 0
-                M50,50m-17,0a17,17 0,1 1,34 0a17,17 0,1 1,-34 0" />
-        <path
-            android:fillColor="#FF000000"
-            android:pathData="M50,50m-9.5,0a9.5,9.5 0,1 1,19 0a9.5,9.5 0,1 1,-19 0
-                M50,35.5m-2.1,0a2.1,2.1 0,1 1,4.2 0a2.1,2.1 0,1 1,-4.2 0
-                M62.6,42.75m-2.1,0a2.1,2.1 0,1 1,4.2 0a2.1,2.1 0,1 1,-4.2 0
-                M62.6,57.25m-2.1,0a2.1,2.1 0,1 1,4.2 0a2.1,2.1 0,1 1,-4.2 0
-                M50,64.5m-2.1,0a2.1,2.1 0,1 1,4.2 0a2.1,2.1 0,1 1,-4.2 0
-                M37.4,57.25m-2.1,0a2.1,2.1 0,1 1,4.2 0a2.1,2.1 0,1 1,-4.2 0
-                M37.4,42.75m-2.1,0a2.1,2.1 0,1 1,4.2 0a2.1,2.1 0,1 1,-4.2 0" />
+    <!-- Themed-icon silhouette (Android tints it). -->
+    <group android:pivotX="54" android:scaleX="-1">
+    <group android:pivotX="54" android:pivotY="54" android:scaleX="1.12" android:scaleY="1.12">
+        <path android:pathData="M37,66 C26,76 24,88 34,96 C44,104 64,98 84,110" android:strokeColor="#FF000000" android:strokeWidth="7.5" android:strokeLineCap="round" />
+    <group android:translateX="58" android:translateY="47" android:rotation="-40">
+        <path android:fillColor="#FF000000" android:pathData="M-40,-6L-26,-9L-26,9L-40,6Z" />
+        <path android:fillColor="#FF000000" android:pathData="M-25,-11h34a2,2 0,0 1,2,2v18a2,2 0,0 1,-2,2h-34a2,2 0,0 1,-2,-2v-18a2,2 0,0 1,2,-2Z" />
+        <path android:fillColor="#FF000000" android:pathData="M12,-12.5h8a2,2 0,0 1,2,2v21a2,2 0,0 1,-2,2h-8a2,2 0,0 1,-2,-2v-21a2,2 0,0 1,2,-2Z" />
+        <path android:fillColor="#FF000000" android:pathData="M15.5,0a6.5,12.5 0,1 1,13.0,0a6.5,12.5 0,1 1,-13.0,0Z" />
+    </group>
+    </group>
     </group>
 </vector>
