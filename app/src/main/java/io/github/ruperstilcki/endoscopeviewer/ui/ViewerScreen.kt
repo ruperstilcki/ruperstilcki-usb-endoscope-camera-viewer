@@ -1,7 +1,6 @@
 package io.github.ruperstilcki.endoscopeviewer.ui
 
 import android.Manifest
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -107,6 +106,7 @@ fun ViewerScreen(vm: ViewerViewModel) {
     val haptics = LocalHapticFeedback.current
     val snackbar = remember { SnackbarHostState() }
     var showAbout by remember { mutableStateOf(false) }
+    val opener = rememberMediaOpener()
     var flashKey by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(Unit) {
@@ -201,6 +201,7 @@ fun ViewerScreen(vm: ViewerViewModel) {
                 onMirrorH = vm::toggleMirrorH,
                 onMirrorV = vm::toggleMirrorV,
                 onAbout = { showAbout = true },
+                opener = opener,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(end = endInset),
@@ -212,16 +213,16 @@ fun ViewerScreen(vm: ViewerViewModel) {
                     GalleryButton(
                         media = state.lastPhoto,
                         isVideo = false,
-                        onClick = { state.lastPhoto?.let { openMedia(context, it.uri, video = false) } },
-                        onLongClick = { state.lastPhoto?.let { openMedia(context, it.uri, video = false, choose = true) } },
+                        onClick = { state.lastPhoto?.let { opener.open(it.uri, video = false) } },
+                        onLongClick = { state.lastPhoto?.let { opener.openWith(it.uri, video = false) } },
                     )
                 }
                 val videoButton = @Composable {
                     GalleryButton(
                         media = state.lastVideo,
                         isVideo = true,
-                        onClick = { state.lastVideo?.let { openMedia(context, it.uri, video = true) } },
-                        onLongClick = { state.lastVideo?.let { openMedia(context, it.uri, video = true, choose = true) } },
+                        onClick = { state.lastVideo?.let { opener.open(it.uri, video = true) } },
+                        onLongClick = { state.lastVideo?.let { opener.openWith(it.uri, video = true) } },
                     )
                 }
                 val shutter = @Composable {
@@ -327,20 +328,7 @@ fun ViewerScreen(vm: ViewerViewModel) {
     }
 
     if (showAbout) AboutDialog(onDismiss = { showAbout = false })
-}
-
-/**
- * Opens a saved photo/video in the user's viewer. The exact MIME type (not image/\*) is used so
- * Android can remember an "Always" choice. [choose] forces the app picker for this one time.
- */
-private fun openMedia(context: Context, uri: Uri, video: Boolean, choose: Boolean = false) {
-    val intent = Intent(Intent.ACTION_VIEW)
-        .setDataAndType(uri, if (video) "video/mp4" else "image/jpeg")
-        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    try {
-        context.startActivity(if (choose) Intent.createChooser(intent, "Open with") else intent)
-    } catch (_: ActivityNotFoundException) {
-    }
+    ViewerPickerDialog(opener)
 }
 
 @Composable
@@ -351,6 +339,7 @@ private fun TopBar(
     onMirrorH: () -> Unit,
     onMirrorV: () -> Unit,
     onAbout: () -> Unit,
+    opener: MediaOpener,
     modifier: Modifier = Modifier,
 ) {
     var showDefaults by remember { mutableStateOf(false) }
@@ -444,55 +433,13 @@ private fun TopBar(
         RoundIconButton(Icons.AutoMirrored.Filled.HelpOutline, "About", onClick = onAbout)
     }
     if (showDefaults) {
-        DefaultViewersDialog(state.lastPhoto?.uri, state.lastVideo?.uri, onDismiss = { showDefaults = false })
+        DefaultViewersDialog(opener, onDismiss = { showDefaults = false })
     }
 }
 
-/** The app Android opens [mimeType] with without asking, or null if the user is asked each time. */
-private fun defaultViewer(context: Context, uri: Uri, mimeType: String): Pair<String, String>? {
-    val pm = context.packageManager
-    // Resolve exactly what tapping a thumbnail sends, so the answer matches what the user sees.
-    val probe = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mimeType)
-    val info = pm.resolveActivity(probe, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo ?: return null
-    // With no default set, Android resolves to its own chooser ("android" / intent resolver).
-    val pkg = info.packageName
-    if (pkg == "android" || pkg.contains("intentresolver") || pkg.contains("resolver")) return null
-    val label = runCatching { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
-    return pkg to label
-}
-
-/** Opens the system settings page of [pkg], where "Open by default" → "Clear defaults" lives. */
-private fun openAppDetails(context: Context, pkg: String) {
-    runCatching {
-        context.startActivity(
-            Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS).setData("package:$pkg".toUri()),
-        )
-    }
-}
-
-/**
- * Apps can't clear another app's "Always" choice, so this shows which app is the default for
- * photos and videos and takes the user straight to that app's settings to clear it.
- */
+/** Shows and changes which app opens photos and videos when a thumbnail is tapped. */
 @Composable
-private fun DefaultViewersDialog(photoUri: Uri?, videoUri: Uri?, onDismiss: () -> Unit) {
-    val context = LocalContext.current
-    // Re-read on every open/resume so the dialog reflects a default that was just cleared.
-    var refresh by remember { mutableIntStateOf(0) }
-    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
-        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
-            if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) refresh++
-        }
-        lifecycleOwner.lifecycle.addObserver(obs)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
-    }
-    val photo = remember(refresh, photoUri) {
-        defaultViewer(context, photoUri ?: "content://media/external/images/media/1".toUri(), "image/jpeg")
-    }
-    val video = remember(refresh, videoUri) {
-        defaultViewer(context, videoUri ?: "content://media/external/video/media/1".toUri(), "video/mp4")
-    }
+private fun DefaultViewersDialog(opener: MediaOpener, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Default viewer apps") },
@@ -501,13 +448,9 @@ private fun DefaultViewersDialog(photoUri: Uri?, videoUri: Uri?, onDismiss: () -
                 Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(
-                    "When you pick \"Always\", Android remembers that app. Only Android can forget it: " +
-                        "tap Change, then \"Open by default\" → \"Clear defaults\".",
-                    fontSize = 14.sp,
-                )
-                DefaultViewerRow("Photos", photo, onChange = { photo?.let { openAppDetails(context, it.first) } })
-                DefaultViewerRow("Videos", video, onChange = { video?.let { openAppDetails(context, it.first) } })
+                Text("Choose the app that opens your photos and videos when you tap a thumbnail.", fontSize = 14.sp)
+                DefaultViewerRow("Photos", opener, video = false)
+                DefaultViewerRow("Videos", opener, video = true)
                 Text(
                     "Tip: long-press a gallery thumbnail to open it with another app just once.",
                     fontSize = 13.sp,
@@ -520,17 +463,21 @@ private fun DefaultViewersDialog(photoUri: Uri?, videoUri: Uri?, onDismiss: () -
 }
 
 @Composable
-private fun DefaultViewerRow(title: String, app: Pair<String, String>?, onChange: () -> Unit) {
+private fun DefaultViewerRow(title: String, opener: MediaOpener, video: Boolean) {
+    // Reads opener.photoViewer / videoViewer, so the row updates as soon as a choice is made.
+    val chosen = opener.savedLabel(video)
+    val system = if (chosen == null) opener.systemDefault(video) else null
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleSmall)
             Text(
-                app?.second ?: "Not set — you'll be asked each time",
+                chosen ?: system?.let { "$it (Android default)" } ?: "Not set — you'll be asked",
                 fontSize = 13.sp,
                 color = Color.Gray,
             )
         }
-        if (app != null) TextButton(onClick = onChange) { Text("Change") }
+        if (chosen != null) TextButton(onClick = { opener.reset(video) }) { Text("Reset") }
+        TextButton(onClick = { opener.chooseDefault(video) }) { Text("Change") }
     }
 }
 

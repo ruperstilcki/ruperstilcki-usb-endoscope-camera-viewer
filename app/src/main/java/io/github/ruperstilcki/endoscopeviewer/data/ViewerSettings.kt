@@ -42,6 +42,18 @@ class ViewerSettings(context: Context) {
 
     private fun modeKey(deviceId: String): Preferences.Key<String> = stringPreferencesKey("mode_$deviceId")
 
+    /**
+     * App chosen inside this app to open photos or videos, as a flattened ComponentName.
+     * Kept here because some Android builds (e.g. Xiaomi HyperOS) silently forget "Always".
+     */
+    suspend fun loadViewer(video: Boolean): String? = store.data.first()[viewerKey(video)]
+
+    suspend fun saveViewer(video: Boolean, component: String?) {
+        store.edit { if (component == null) it.remove(viewerKey(video)) else it[viewerKey(video)] = component }
+    }
+
+    private fun viewerKey(video: Boolean) = stringPreferencesKey(if (video) "viewer_video" else "viewer_photo")
+
     private companion object {
         val ROTATION = intPreferencesKey("rotation")
         val MIRROR_H = booleanPreferencesKey("mirror_h")
