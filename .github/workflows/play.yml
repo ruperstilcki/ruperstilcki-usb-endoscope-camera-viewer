@@ -1,0 +1,126 @@
+# Every push to main that changes the app builds a signed app bundle and sends it to Google Play,
+# to the track in the PLAY_TRACK variable (alpha = "Closed testing - Alpha"). Each closed testing
+# release goes to Google for review before testers get it. The first release must be uploaded
+# by hand in the Play Console; Google does not accept the first bundle through the API.
+#
+# Repository secrets (Settings > Secrets and variables > Actions):
+#   SIGNING_KEYSTORE_BASE64   upload key (upload.jks) as base64
+#   SIGNING_STORE_PASSWORD    keystore password
+#   SIGNING_KEY_ALIAS         key alias
+#   SIGNING_KEY_PASSWORD      key password
+#   PLAY_SERVICE_ACCOUNT_JSON service account key with "Release apps to testing tracks" for the app
+#                             (while it is missing, the bundle is built but not sent to Play)
+# Repository variables (optional):
+#   PLAY_TRACK                alpha (closed testing), internal (default), production
+#   PLAY_RELEASE_STATUS       completed (default); draft while the app was never reviewed
+name: Release to Google Play
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "app/**"
+      - "gradle/**"
+      - "*.gradle.kts"
+      - "gradle.properties"
+      - "gradlew"
+      - ".gitmodules"
+      - "docs/store/whatsnew/**"
+      - ".github/workflows/play.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: play-release
+  cancel-in-progress: false
+
+env:
+  PACKAGE_NAME: io.github.ruperstilcki.endoscopeviewer
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      HAS_PLAY_KEY: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON != '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          # The version code is the commit count, so the whole history is needed.
+          fetch-depth: 0
+
+      - name: Version
+        run: |
+          code=$(git rev-list --count HEAD)
+          name=$(sed -n 's/^ *versionName = "\(.*\)"$/\1/p' app/build.gradle.kts)
+          if [ -z "$name" ]; then
+            echo "::error::versionName not found in app/build.gradle.kts"
+            exit 1
+          fi
+          echo "VERSION_CODE=$code" >> "$GITHUB_ENV"
+          echo "VERSION_NAME=$name" >> "$GITHUB_ENV"
+          echo "Version $name ($code)" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Upload key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::Secret SIGNING_KEYSTORE_BASE64 is missing"
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/upload.jks"
+          echo "SIGNING_STORE_FILE=$RUNNER_TEMP/upload.jks" >> "$GITHUB_ENV"
+
+      - name: Build app bundle
+        env:
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: ./gradlew :app:bundleRelease -PappVersionCode="$VERSION_CODE"
+
+      - name: Check the bundle is signed
+        run: |
+          if ! unzip -l app/build/outputs/bundle/release/app-release.aab | grep -qE 'META-INF/.*\.(RSA|EC|DSA)$'; then
+            echo "::error::app-release.aab is not signed"
+            exit 1
+          fi
+
+      # The R8 mapping and native debug symbols are inside the bundle (BUNDLE-METADATA); Play reads them from there.
+      - name: Keep the bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ env.VERSION_NAME }}-${{ env.VERSION_CODE }}
+          path: app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+
+      - name: Upload to Google Play
+        if: env.HAS_PLAY_KEY == 'true'
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: ${{ env.PACKAGE_NAME }}
+          releaseFiles: app/build/outputs/bundle/release/app-release.aab
+          releaseName: ${{ env.VERSION_NAME }} (${{ env.VERSION_CODE }})
+          tracks: ${{ vars.PLAY_TRACK || 'internal' }}
+          status: ${{ vars.PLAY_RELEASE_STATUS || 'completed' }}
+          whatsNewDirectory: docs/store/whatsnew
+
+      - name: Play upload skipped
+        if: env.HAS_PLAY_KEY != 'true'
+        run: |
+          echo "::warning::Secret PLAY_SERVICE_ACCOUNT_JSON is missing: the bundle was built but not sent to Google Play."
+
+      - name: Remove upload key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/upload.jks"
