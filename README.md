@@ -11,18 +11,13 @@ Plug the camera into your phone and see the live picture. No ads, no tracking, n
 </p>
 
 ## Download
-- **Google Play** — coming soon.
-- **APK** — from the [Releases](https://github.com/ruperstilcki/ruperstilcki-usb-endoscope-camera-viewer/releases) page.
-  Open the `.apk` on your phone and allow installing from that source when Android asks.
-
-> If you installed the APK from GitHub and later want the Google Play version, uninstall the
-> APK first: the two builds are signed with different keys, so Android won't update one with the other.
+- **Google Play** — in closed testing; public release coming soon.
 
 ## Features
 - Live preview from any **UVC** (USB Video Class) camera over USB-C or a micro-USB OTG adapter
 - MJPEG, YUYV, UYVY and NV12 formats; pick any resolution / frame rate the camera offers
 - Take photos (`Pictures/Endoscope`) and record H.264 MP4 video (`Movies/Endoscope`)
-- Digital zoom 1× / 2× / 4×, pinch to zoom, drag to move around, double-tap a spot to zoom in on it
+- Digital zoom 1× / 2× / 4×, pinch to zoom (up to 8×), drag to move around, double-tap a spot to zoom in on it
 - Rotate 90° and mirror horizontally / vertically; settings are remembered
 - Portrait and landscape layouts
 - Choose which app opens your photos and videos (long-press a thumbnail for a one-time choice)
